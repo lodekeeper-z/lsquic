@@ -21,6 +21,12 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
 
+    const zlib_dep = b.dependency("zlib", .{
+        .target = target,
+        .optimize = optimize,
+    });
+    const zlib = zlib_dep.artifact("z");
+
     const ssl = boringssl.artifact("ssl");
     const crypto = boringssl.artifact("crypto");
 
@@ -37,9 +43,9 @@ pub fn build(b: *std.Build) void {
         ),
     });
 
-    var c_flags = std.ArrayList([]const u8).init(b.allocator);
+    var c_flags: std.ArrayList([]const u8) = .empty;
 
-    c_flags.appendSlice(&.{
+    c_flags.appendSlice(b.allocator, &.{
         "-DLSQUIC_DEBUG_NEXT_ADV_TICK=1",
         "-DLSQUIC_CONN_STATS=1",
         "-DLSQUIC_DEVEL=1",
@@ -51,9 +57,9 @@ pub fn build(b: *std.Build) void {
     }) catch @panic("OOM");
 
     if (optimize == .Debug) {
-        c_flags.appendSlice(&.{ "-O0", "-g3" }) catch @panic("OOM");
+        c_flags.appendSlice(b.allocator, &.{ "-O0", "-g3" }) catch @panic("OOM");
     } else {
-        c_flags.appendSlice(&.{ "-O3", "-g0" }) catch @panic("OOM");
+        c_flags.appendSlice(b.allocator, &.{ "-O3", "-g0" }) catch @panic("OOM");
     }
 
     if (target.result.os.tag == .windows) {
@@ -74,7 +80,7 @@ pub fn build(b: *std.Build) void {
         //     "/wd4090",                   "/wd4305",
         // }) catch @panic("OOM");
     } else {
-        c_flags.appendSlice(&.{
+        c_flags.appendSlice(b.allocator, &.{
             // Lifted from lsquic's CMakeLists.txt
             // Source: https://github.com/litespeedtech/lsquic/blob/70486141724f85e97b08f510673e29f399bbae8f/CMakeLists.txt#L52-L53
             "-Wall",
@@ -85,22 +91,23 @@ pub fn build(b: *std.Build) void {
     }
 
     // --- Linking and Paths ---
-    lib.linkLibC();
-    lib.linkLibrary(ssl);
-    lib.linkLibrary(crypto);
+    lib.root_module.linkSystemLibrary("c", .{});
+    lib.root_module.linkLibrary(ssl);
+    lib.root_module.linkLibrary(crypto);
+    lib.root_module.linkLibrary(zlib);
 
     if (target.result.os.tag == .windows) {
         // Uncomment these when we have a windows test environment.
-        // lib.linkSystemLibrary("ws2_32");
+        // lib.root_module.linkSystemLibrary("ws2_32", .{});
     } else {
-        lib.linkSystemLibrary("m");
-        lib.linkSystemLibrary("pthread");
+        lib.root_module.linkSystemLibrary("m", .{});
+        lib.root_module.linkSystemLibrary("pthread", .{});
     }
 
-    lib.addIncludePath(upstream.path("include"));
-    lib.addIncludePath(lshpack_dep.path(""));
-    lib.addIncludePath(lsqpack_dep.path(""));
-    lib.addIncludePath(lshpack_dep.path("deps/xxhash"));
+    lib.root_module.addIncludePath(upstream.path("include"));
+    lib.root_module.addIncludePath(lshpack_dep.path(""));
+    lib.root_module.addIncludePath(lsqpack_dep.path(""));
+    lib.root_module.addIncludePath(lshpack_dep.path("deps/xxhash"));
 
     lib.installHeadersDirectory(
         upstream.path("include"),
@@ -112,16 +119,19 @@ pub fn build(b: *std.Build) void {
     lib.installHeader(lshpack_dep.path("deps/xxhash/xxhash.h"), "xxhash.h");
     lib.root_module.addCMacro("XXH_HEADER_NAME", "\"xxhash.h\"");
 
-    lib.addCSourceFiles(.{
+    lib.root_module.addCSourceFiles(.{
         .root = upstream.path("src/liblsquic"),
         .files = lsquic_files,
         .flags = c_flags.items,
     });
-    lib.addCSourceFile(.{ .file = lsqpack_dep.path("lsqpack.c"), .flags = c_flags.items });
-    lib.addCSourceFile(.{ .file = lshpack_dep.path("lshpack.c"), .flags = c_flags.items });
-    lib.addCSourceFile(.{ .file = lshpack_dep.path("deps/xxhash/xxhash.c"), .flags = c_flags.items });
+    lib.root_module.addCSourceFile(.{ .file = lsqpack_dep.path("lsqpack.c"), .flags = c_flags.items });
+    lib.root_module.addCSourceFile(.{ .file = lshpack_dep.path("lshpack.c"), .flags = c_flags.items });
+    lib.root_module.addCSourceFile(.{ .file = lshpack_dep.path("deps/xxhash/xxhash.c"), .flags = c_flags.items });
 
     b.installArtifact(lib);
+
+    const test_step = b.step("test", "Run unit tests");
+    _ = test_step;
 }
 
 const lsquic_files: []const []const u8 = &.{
